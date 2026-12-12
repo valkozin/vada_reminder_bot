@@ -588,10 +588,16 @@ export function parseReminderInput(
   if (dowAtPart) {
     const dayOfWeek = DAYS_OF_WEEK_RU[dowAtPart.m[1].toLowerCase()];
     if (dayOfWeek !== undefined) {
-      const hour = dowAtPart.m[2] ? DAY_PARTS_RU[dowAtPart.m[2].toLowerCase()] : DEFAULT_HOUR;
+      // The time may stand apart from the weekday: "в понедельник купить хлеб в 15:00".
+      // With a calendar date in the message a loose time most likely belongs to it.
+      const detached =
+        dowAtPart.m[2] || findCalendarDate(dowAtPart.rest, '') ? null : extractDetachedTime(dowAtPart.rest);
+      const hour = dowAtPart.m[2]
+        ? DAY_PARTS_RU[dowAtPart.m[2].toLowerCase()]
+        : detached?.time.hours ?? DEFAULT_HOUR;
       return finish(
-        nextDayOfWeek(userNow, dayOfWeek, hour, 0),
-        dowAtPart.rest,
+        nextDayOfWeek(userNow, dayOfWeek, hour, detached?.time.minutes ?? DEFAULT_MINUTE),
+        detached?.rest ?? dowAtPart.rest,
         'none',
         'day_of_week'
       );
@@ -624,6 +630,24 @@ export function parseReminderInput(
       target = atTime(new Date(year + 1, date.month, date.day), hours, minutes);
     }
     return finish(target, rest, 'none', date.pattern);
+  }
+
+  // --- 10. BARE DAY WORD: "завтра купить хлеб", "завтра купить хлеб в 15:00" -
+  // Comes after the weekday and calendar branches on purpose: a real date
+  // elsewhere in the message wins, "завтра" stays in the text and the bot warns
+  // about the leftover date.
+  const dayWord = findAndCut(trimmed, new RegExp(`${LB}(сегодня|завтра|послезавтра)${RB}`, 'i'));
+  if (dayWord) {
+    const detached = extractDetachedTime(dayWord.rest);
+    // "сегодня" alone names no moment — the default 09:00 has usually passed.
+    if (detached || dayWord.m[1].toLowerCase() !== 'сегодня') {
+      const target = atTime(
+        shiftByDayWord(userNow, dayWord.m[1]),
+        detached?.time.hours ?? DEFAULT_HOUR,
+        detached?.time.minutes ?? DEFAULT_MINUTE
+      );
+      return finish(target, detached?.rest ?? dayWord.rest, 'none', 'day_phrase');
+    }
   }
 
   // --- 11. CLOCK TIME ANYWHERE: "в 19:00", "19:00" -------------------------
